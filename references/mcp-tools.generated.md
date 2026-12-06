@@ -2,13 +2,13 @@
 
 # AI-PM MCP tools
 
-45 tools. Every tool result stays under 150,000 characters. List tools return `structuredContent` matching their output schema and page with an opaque `cursor`: pass the returned `nextCursor` (with the same other arguments) to get the next page; no `nextCursor` = last page.
+54 tools. Every tool result stays under 150,000 characters. List tools return `structuredContent` matching their output schema and page with an opaque `cursor`: pass the returned `nextCursor` (with the same other arguments) to get the next page; no `nextCursor` = last page.
 
 Errors come back as `isError: true` with `{ success: false, status?, error, hint }` — the `hint` says how to fix the call.
 
 Agent tokens with autonomy `REQUIRE_APPROVAL` (APPR-06): a write tool does not change anything; the API stores it as a proposal for the token owner and the tool returns (not an error) `{ proposed: true, status: "PROPOSED", actionId, summary, message, hint }`. Do not retry — the owner approves (the change is then applied once) or rejects it in AI-PM. `SUGGEST_ONLY` tokens are read-only.
 
-## Read-only tools (18)
+## Read-only tools (20)
 
 ### `list_projects` — List projects
 
@@ -218,6 +218,26 @@ Fetch comprehensive technical context for an issue via REST API.
   - `identifier` *(required, string)*: Issue identifier (e.g. 'AIPM-46').
   - `maxTokens` *(optional, number, default `4000`)*: Maximum token budget for context payload.
 
+### `list_issue_changes` — List issue changes
+
+*read-only, idempotent*
+
+Poll a cursor feed of issue changes (newest last, ordered by updated_at) so an agent never misses an update. On the FIRST call pass projectKey and since (ISO timestamp); on every later call pass the nextCursor from the previous response as cursor (it wins over since). Returns changes + nextCursor.
+
+- **Parameters**:
+  - `projectKey` *(required, string)*: Project key prefix (e.g. 'AIPM').
+  - `since` *(optional, string)*: ISO timestamp to start from (first call only; ignored when cursor is given).
+  - `cursor` *(optional, string)*: The nextCursor returned by the previous list_issue_changes call.
+  - `limit` *(optional, integer, default `50`, min 1, max 500)*: Page size (default 50, max 500).
+- **Returns** (`structuredContent`, also serialized as the text content):
+  - `count` *(required, integer)*: Number of changes in this page.
+  - `changes` *(required, array of object)*
+    - `id` *(optional, string)*
+    - `identifier` *(optional, string)*
+    - `title` *(optional, string)*
+    - `updated_at` *(optional, string)*
+  - `nextCursor` *(optional, string | null)*: Pass as cursor on the next poll. Null when the page was empty.
+
 ### `search_users` — Search users
 
 *read-only, idempotent*
@@ -322,6 +342,15 @@ Get a consolidated daily report for a project (totals, priority/assignee breakdo
   - `projectKey` *(required, string)*: Project key prefix (e.g. 'AIPM').
   - `sections` *(optional, array of string)*: Optional subset of report sections to include (defaults to all).
 
+### `list_dependencies` — List dependencies
+
+*read-only, idempotent*
+
+Dependencies of an issue: blockedBy (open blockers only — not archived and not Done/Rejected) and blocking (every task this one blocks, any status).
+
+- **Parameters**:
+  - `identifier` *(required, string)*: Issue identifier (e.g. 'AIPM-22').
+
 ### `get_issue_approvals` — Get issue approvals
 
 *read-only, idempotent*
@@ -374,7 +403,7 @@ List all attachments for a wiki page (with a short-lived `signed_url` for each).
   - `truncated` *(optional, boolean)*: True when the page was cut to stay under the result size limit.
   - `note` *(optional, string)*: Explains a truncation.
 
-## Write tools (20)
+## Write tools (26)
 
 ### `claim_issue` — Claim issue
 
@@ -387,6 +416,7 @@ Claim an issue using optimistic concurrency control (version check) via REST API
   - `expectedVersion` *(required, number)*: Expected current version number of the issue.
   - `agentId` *(required, string)*: Agent UUID claiming the issue.
   - `planSummary` *(optional, string)*: Optional summary of technical implementation plan.
+  - `leaseSeconds` *(optional, number, default `900`, min 1, max 14400)*: Claim lease length in seconds (default 900, max 14400). Heartbeat before it expires.
 
 ### `report_blocker` — Report blocker
 
@@ -398,6 +428,76 @@ Report a blocker for an issue via REST API.
   - `identifier` *(required, string)*: Issue identifier (e.g. 'AIPM-46').
   - `reason` *(required, string)*: Detailed reason for the blocker.
   - `blockerType` *(optional, string, default `"TECHNICAL"`)*: Type of blocker.
+
+### `heartbeat_claim` — Heartbeat claim
+
+*write, idempotent*
+
+Extend the claim lease on an issue you hold (call it periodically, well before the lease expires). Fails with 409 CLAIM_NOT_HELD when the lease already expired or another agent owns the issue.
+
+- **Parameters**:
+  - `identifier` *(required, string)*: Issue identifier (e.g. 'AIPM-46').
+  - `leaseSeconds` *(optional, number, default `900`, min 1, max 14400)*: New lease length in seconds (default 900, max 14400).
+- **Returns** (`structuredContent`, also serialized as the text content):
+  - `success` *(optional, boolean)*
+  - `identifier` *(required, string)*
+  - `leaseUntil` *(optional, string)*: ISO timestamp when the extended lease expires.
+
+### `release_claim` — Release claim
+
+*write*
+
+Give the issue back before the lease runs out (DELETE the claim). After this the issue is claimable by another agent. Fails with 409 CLAIM_NOT_HELD when you do not hold it.
+
+- **Parameters**:
+  - `identifier` *(required, string)*: Issue identifier (e.g. 'AIPM-46').
+- **Returns** (`structuredContent`, also serialized as the text content):
+  - `success` *(optional, boolean)*
+  - `identifier` *(required, string)*
+  - `released` *(required, boolean)*
+
+### `ask_human` — Ask a human
+
+*write*
+
+Ask the issue's owner a question and park the issue as waiting_for_human until they answer or you withdraw it with resolve_waiting. Only one open question per issue: a second call fails with 409 ALREADY_WAITING (do not retry).
+
+- **Parameters**:
+  - `identifier` *(required, string)*: Issue identifier (e.g. 'AIPM-46').
+  - `question` *(required, string)*: The question for the human (3–4000 chars).
+- **Returns** (`structuredContent`, also serialized as the text content):
+  - `success` *(optional, boolean)*
+  - `identifier` *(required, string)*
+  - `waitingOnHumanAt` *(optional, string | null)*: ISO timestamp when the issue was parked.
+
+### `resolve_waiting` — Resolve waiting
+
+*write*
+
+Withdraw your own waiting question (agent side) or record the human's answer, returning the issue to the queue. Fails with 404 when the issue is not waiting.
+
+- **Parameters**:
+  - `identifier` *(required, string)*: Issue identifier (e.g. 'AIPM-46').
+  - `answer` *(optional, string)*: Optional answer/withdrawal note (max 8000 chars).
+- **Returns** (`structuredContent`, also serialized as the text content):
+  - `success` *(optional, boolean)*
+  - `identifier` *(required, string)*
+  - `waiting` *(optional, boolean)*
+
+### `report_cost` — Report cost
+
+*write*
+
+Report the USD cost of this agent's work (optionally attributed to an issue) so spend is tracked per agent/project. Agent tokens only.
+
+- **Parameters**:
+  - `costUsd` *(required, number, min 0, max 1000)*: Cost in USD (0–1000).
+  - `issueIdentifier` *(optional, string)*: Optional issue identifier to attribute the cost to.
+  - `note` *(optional, string)*: Optional note (max 500 chars).
+- **Returns** (`structuredContent`, also serialized as the text content):
+  - `agentId` *(required, string)*
+  - `costUsd` *(required, number)*
+  - `issueIdentifier` *(optional, string | null)*
 
 ### `create_issue` — Create issue
 
@@ -565,6 +665,17 @@ Create up to 50 issues at once in a project (1 call). Each issue may set title/s
     - `scheduledStart` *(optional, string)*: Start date: YYYY-MM-DD or ISO datetime.
     - `participants` *(optional, array of string | object)*
     - `participantIds` *(optional, array of string)*
+    - `blockedBy` *(optional, array of string | integer)*: Tasks that must finish before this one: an issue identifier (existing issue) or a 0-based index of another item in this same batch. Creates a BLOCKS edge; the whole batch is validated before anything is created.
+
+### `add_dependency` — Add dependency
+
+*write, idempotent*
+
+Declare that a task is blocked by another task (BLOCKS edge; same project only). The blocked task cannot be claimed and is not offered to a machine until the blocker is Done or Rejected; an archived blocker never blocks. Re-adding an existing dependency is a no-op (200). Answers 400 for a different project or the task itself, 404 for an unknown identifier, 409 CYCLE for a cycle.
+
+- **Parameters**:
+  - `blocked` *(required, string)*: Identifier of the task that waits (e.g. 'AIPM-22').
+  - `blocker` *(required, string)*: Identifier of the task that must finish first (e.g. 'AIPM-16').
 
 ### `request_review` — Request review
 
@@ -630,7 +741,7 @@ Upload a file attachment to a wiki page using base64 encoded data. Allowed (dete
   - `base64Data` *(required, string)*: Base64 encoded file content (can include data URL prefix or raw base64)
   - `contentType` *(optional, string)*: Ignored: the type is detected from the file content
 
-## Destructive write tools (7)
+## Destructive write tools (8)
 
 ### `update_issue` — Update issue
 
@@ -698,6 +809,16 @@ Replace an issue's participant set (assignee is always kept as ASSIGNEE). Accept
   - `identifier` *(required, string)*: Issue identifier (e.g. 'AIPM-46').
   - `participants` *(optional, array of string | object)*
   - `participantIds` *(optional, array of string)*
+
+### `remove_dependency` — Remove dependency
+
+*write, destructive, idempotent*
+
+Remove a BLOCKS edge: the blocked task no longer waits for this blocker. 404 when the dependency does not exist.
+
+- **Parameters**:
+  - `blocked` *(required, string)*: Identifier of the blocked task (e.g. 'AIPM-22').
+  - `blocker` *(required, string)*: Identifier of the blocker to remove (e.g. 'AIPM-16').
 
 ### `delete_issue_attachment` — Delete issue attachment
 
