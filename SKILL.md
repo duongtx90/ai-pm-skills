@@ -1,7 +1,7 @@
 ---
 name: ai-pm-skills
 description: "Project management & task tracking skill for workspaces explicitly bound to AI-PM via .aipm/config.json or when explicitly requested by the user. Do NOT activate for general coding tasks in unlinked workspaces."
-version: 2.13.1
+version: 2.14.0
 ---
 
 # AI-PM Agent Skill & Onboarding Guide
@@ -76,6 +76,13 @@ When asked to break down a feature or handle an epic:
 2. For each task, call `create_issue` with appropriate `projectKey`, `priority`, and mandatory `tags`.
 3. Link sub-tasks to parent features using `parentId`.
 4. Attach multi-collaborators: Use `participants` (`[{ user: "name/email", role: "REVIEWER" | "OBSERVER" }]`) and/or `participantIds` when multiple team members need to review, observe, or collaborate. The `assignee` is automatically recorded as `ASSIGNEE` in `issue_participants`.
+5. **Declare dependencies as BLOCKS edges, never as prose.** Every order you state must be a real dependency:
+   - **Declare one when**: the two tasks change the same files or module; one task needs the other's output (schema or migration before its users, API before UI, a shared helper before its callers); or the order is stated in the request.
+   - **Otherwise** keep the tasks independent, so coding machines run them in parallel.
+   - **Never** write a dependency only in prose ("phụ thuộc T7"): an unrecorded order is not enforced.
+   - **How**: in `create_issues`, set `blockedBy` on the blocked item — a 0-based index within the batch, or an existing identifier. For tasks that already exist call `add_dependency({ blocked, blocker })`; `remove_dependency` undoes it.
+   - **Check**: call `list_dependencies({ identifier })` on one blocked task after creating the batch.
+   - **Effect**: a blocked task is not offered to coding machines and cannot be claimed until every blocker is **Done** or **Rejected** — In Review still blocks; an archived blocker does not block.
 
 ### 📋 Rule 4: Enforce Standard Structured Markdown Descriptions
 Every issue created by an agent MUST follow this structured format:
@@ -100,6 +107,7 @@ Every issue created by an agent MUST follow this structured format:
 ### ⚡ Rule 5: Batch Creation & Workflow Discovery (MANDATORY for >3 tasks)
 - **Status Discovery First**: Call `list_project_statuses(projectKey)` or `GET /projects/:idOrKey/statuses` to discover valid status names in the project's workflow before assigning statuses. Never guess status names blindly!
 - **Batch Creation**: When breaking down an epic into multiple sub-tasks (3 to 50 tasks), **ALWAYS call `create_issues` (batch)** instead of sending individual `create_issue` requests in a loop. This saves network round-trips and guarantees you will never hit HTTP 429 rate limits.
+- **Dependencies in the batch**: pass `blockedBy` per item (a 0-based index of another item in the batch, or an existing identifier) instead of creating the edges one by one afterwards — see Rule 3.5. The whole batch is validated first, so a bad index or a cycle fails it before any issue is created.
 
 ### 💬 Rule 6: Structured Completion & Result Reporting (MANDATORY)
 When completing a task or handing off work, the agent **MUST** post a structured summary comment via `add_issue_comment(identifier, body)` before transitioning status.
