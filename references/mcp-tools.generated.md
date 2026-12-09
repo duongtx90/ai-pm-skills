@@ -2,13 +2,13 @@
 
 # AI-PM MCP tools
 
-54 tools. Every tool result stays under 150,000 characters. List tools return `structuredContent` matching their output schema and page with an opaque `cursor`: pass the returned `nextCursor` (with the same other arguments) to get the next page; no `nextCursor` = last page.
+56 tools. Every tool result stays under 150,000 characters. List tools return `structuredContent` matching their output schema and page with an opaque `cursor`: pass the returned `nextCursor` (with the same other arguments) to get the next page; no `nextCursor` = last page.
 
 Errors come back as `isError: true` with `{ success: false, status?, error, hint }` — the `hint` says how to fix the call.
 
 Agent tokens with autonomy `REQUIRE_APPROVAL` (APPR-06): a write tool does not change anything; the API stores it as a proposal for the token owner and the tool returns (not an error) `{ proposed: true, status: "PROPOSED", actionId, summary, message, hint }`. Do not retry — the owner approves (the change is then applied once) or rejects it in AI-PM. `SUGGEST_ONLY` tokens are read-only.
 
-## Read-only tools (20)
+## Read-only tools (21)
 
 ### `list_projects` — List projects
 
@@ -69,6 +69,27 @@ List the workflow statuses (id, name, category, position, is_default) for a proj
     - `category` *(optional, string)*
     - `position` *(optional, number)*
     - `is_default` *(optional, boolean)*
+  - `nextCursor` *(optional, string)*: Present when more results exist: pass it as `cursor` to get the next page.
+  - `truncated` *(optional, boolean)*: True when the page was cut to stay under the result size limit.
+  - `note` *(optional, string)*: Explains a truncation.
+
+### `list_sections` — List project sections
+
+*read-only, idempotent*
+
+List the List-view sections (id, name, position) of a project, in display order. Sections group issues visually (e.g. phases or batches); use an epic + subtasks when you need progress tracking.
+
+- **Parameters**:
+  - `cursor` *(optional, string)*: Opaque pagination cursor: pass the nextCursor from the previous call (with the same other arguments) to get the next page. Omit for the first page.
+  - `limit` *(optional, integer, default `100`, min 1, max 200)*: Page size (default 100, max 200).
+  - `projectKey` *(required, string)*: Project key prefix (e.g. 'AIPM') or project UUID.
+- **Returns** (`structuredContent`, also serialized as the text content):
+  - `projectKey` *(optional, string)*
+  - `count` *(required, integer)*: Number of items in this page.
+  - `sections` *(required, array of object)*
+    - `id` *(optional, string)*
+    - `name` *(optional, string)*
+    - `position` *(optional, number)*
   - `nextCursor` *(optional, string)*: Present when more results exist: pass it as `cursor` to get the next page.
   - `truncated` *(optional, boolean)*: True when the page was cut to stay under the result size limit.
   - `note` *(optional, string)*: Explains a truncation.
@@ -403,7 +424,17 @@ List all attachments for a wiki page (with a short-lived `signed_url` for each).
   - `truncated` *(optional, boolean)*: True when the page was cut to stay under the result size limit.
   - `note` *(optional, string)*: Explains a truncation.
 
-## Write tools (26)
+## Write tools (27)
+
+### `create_section` — Create section
+
+*write*
+
+Create a List-view section at the end of a project's section list. Pass its id as sectionId to create_issue / create_issues / update_issue to place issues in it.
+
+- **Parameters**:
+  - `projectKey` *(required, string)*: Project key prefix (e.g. 'AIPM') or project UUID.
+  - `name` *(required, string)*: Section name.
 
 ### `claim_issue` — Claim issue
 
@@ -519,6 +550,7 @@ Create a new issue in a project via REST API.
   - `cycleId` *(optional, string)*: Cycle UUID to associate with the issue.
   - `milestoneId` *(optional, string)*: Milestone UUID to associate with the issue.
   - `parentId` *(optional, string)*: Parent issue UUID or identifier (e.g. 'AIPM-10'). A missing, other-project or archived parent, or a too-deep tree fails with 400 INVALID_PARENT.
+  - `sectionId` *(optional, string)*: Section UUID (from list_sections / create_section) to place the issue in, at the end. A section of another project fails with 400 INVALID_SECTION.
   - `dueDate` *(optional, string)*: Due date: YYYY-MM-DD, or an ISO datetime with offset/Z (e.g. 2026-11-05T14:30:00+07:00) to set a time of day.
   - `scheduledStart` *(optional, string)*: Start date (when work is planned to begin): YYYY-MM-DD or an ISO datetime. Shown as the issue's start on the board/timeline. If omitted it is set automatically when the issue first enters In Progress / In Review.
   - `participants` *(optional, array of string | object)*: Optional list of participants to attach to the issue. Can be user names, emails, UUIDs, or objects with { user, userId, role } (roles: ASSIGNEE, REVIEWER, NEXT_REVIEWER, OBSERVER). Only a project LEAD or workspace OWNER/ADMIN may add, change or remove REVIEWER / NEXT_REVIEWER (403 otherwise).
@@ -661,6 +693,7 @@ Create up to 50 issues at once in a project (1 call). Each issue may set title/s
     - `tagIds` *(optional, array of string)*
     - `cycleId` *(optional, string)*
     - `milestoneId` *(optional, string)*
+    - `sectionId` *(optional, string)*: Section UUID from list_sections / create_section.
     - `dueDate` *(optional, string)*: Due date: YYYY-MM-DD or ISO datetime with offset/Z.
     - `scheduledStart` *(optional, string)*: Start date: YYYY-MM-DD or ISO datetime.
     - `participants` *(optional, array of string | object)*
@@ -761,6 +794,7 @@ Update fields of an issue (priority, title, description, status, assignee, tags,
   - `tagIds` *(optional, array of string)*: List of tag UUIDs to set (replaces the current set).
   - `dueDate` *(optional, string | null)*: Due date: YYYY-MM-DD, or an ISO datetime with offset/Z to set a time of day (null clears).
   - `scheduledStart` *(optional, string | null)*: Start date: YYYY-MM-DD or an ISO datetime (null clears).
+  - `sectionId` *(optional, string | null)*: Move the issue to this section UUID (appended at its end); null moves it to 'No section'.
   - `parentId` *(optional, string | null)*: Parent issue UUID or identifier (e.g. 'AIPM-10') to make this a subtask; null removes the parent. Same project only, at most 5 levels. A missing, other-project or archived parent, a cycle or a too-deep tree fails with 400 INVALID_PARENT.
   - `expectedVersion` *(optional, number)*: Optional expected current version for OCC (409 on conflict).
   - `cost` *(optional, number)*: Optional execution cost in USD (e.g. 0.0002).

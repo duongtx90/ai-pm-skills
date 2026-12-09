@@ -92,6 +92,7 @@ Creates a new task/bug in a project.
   - `cycleId` *(optional, string)*: Sprint cycle UUID
   - `milestoneId` *(optional, string)*: Milestone UUID
   - `parentId` *(optional, string)*: Parent issue UUID or identifier (e.g. `'AIPM-10'`)
+  - `sectionId` *(optional, string)*: List-view section UUID (from `list_sections` / `create_section`)
   - `dueDate` *(optional, string)*: ISO date string
   - `participants` *(optional, array of strings or objects)*: List of participants to attach. Can be user names, emails, UUIDs, or `{ user?: string, userId?: string, role?: string }` (`'ASSIGNEE'` | `'REVIEWER'` | `'NEXT_REVIEWER'` | `'OBSERVER'`, default: `'OBSERVER'`). Assignee is automatically registered with role `'ASSIGNEE'`. Only a project LEAD or workspace OWNER/ADMIN may add, change or remove `'REVIEWER'` / `'NEXT_REVIEWER'` (403 otherwise).
   - `participantIds` *(optional, array of UUID strings)*: List of user UUIDs to attach directly as participants (default role: `'OBSERVER'`).
@@ -102,6 +103,12 @@ Creates multiple issues in a batch (up to 50 issues) in a single round-trip to a
   - `projectKey` *(required, string)*: Target project key prefix (e.g. `'AIPM'`)
   - `issues` *(required, array)*: List of issue creation objects (title, description, priority, status, assignee, participants, tags, cycleId, etc.)
   - `atomic` *(optional, boolean, default: true)*: If true, all issues are created in a single atomic transaction; if false, issues are created individually returning created items and per-item error details.
+
+### `list_sections` / `create_section`
+List-view sections group issues visually (phases, batches). They carry no progress: use an epic + subtasks for that.
+- `list_sections(projectKey)` → `id`, `name`, `position` in display order.
+- `create_section(projectKey, name)` → appended at the end.
+- Place issues with `sectionId` on `create_issue` / `create_issues` items; move one with `update_issue(identifier, sectionId)` (`null` = no section).
 
 ### `set_issue_participants`
 Updates or replaces the participants list on an existing issue.
