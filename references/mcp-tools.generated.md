@@ -2,7 +2,7 @@
 
 # AI-PM MCP tools
 
-56 tools. Every tool result stays under 150,000 characters. List tools return `structuredContent` matching their output schema and page with an opaque `cursor`: pass the returned `nextCursor` (with the same other arguments) to get the next page; no `nextCursor` = last page.
+57 tools. Every tool result stays under 150,000 characters. List tools return `structuredContent` matching their output schema and page with an opaque `cursor`: pass the returned `nextCursor` (with the same other arguments) to get the next page; no `nextCursor` = last page.
 
 Errors come back as `isError: true` with `{ success: false, status?, error, hint }` — the `hint` says how to fix the call.
 
@@ -127,7 +127,7 @@ List claimable (unassigned) issues in a project, newest first. Paged: pass nextC
 
 *read-only, idempotent*
 
-List issues in compact form (no description/history) with filters (projectKey, status, priority, assignee, tags, tagMode, includeTags, query/q search, includeArchived), newest first. Paged: limit default 20 max 100; pass nextCursor as cursor for more.
+List issues in compact form (no description/history; with due_date, scheduled_start, parent, version) with filters (projectKey, status, priority, assignee, tags, tagMode, includeTags, query/q search, includeArchived, dueBefore, dueAfter, overdue, hasDueDate), newest first. Paged: limit default 20 max 100; pass nextCursor as cursor for more.
 
 - **Parameters**:
   - `cursor` *(optional, string)*: Opaque pagination cursor: pass the nextCursor from the previous call (with the same other arguments) to get the next page. Omit for the first page.
@@ -143,6 +143,10 @@ List issues in compact form (no description/history) with filters (projectKey, s
   - `offset` *(optional, number, default `0`)*: Legacy pagination offset; prefer cursor (cursor wins when both are set).
   - `includeArchived` *(optional, boolean, default `false`)*: Include archived issues.
   - `parentId` *(optional, string)*: Only direct subtasks of this parent issue (UUID or identifier, e.g. 'AIPM-10').
+  - `dueBefore` *(optional, string)*: Only issues due before this date, YYYY-MM-DD (exclusive).
+  - `dueAfter` *(optional, string)*: Only issues due after this date, YYYY-MM-DD (exclusive).
+  - `overdue` *(optional, boolean)*: true: due before today (Asia/Ho_Chi_Minh) and not Done/Canceled.
+  - `hasDueDate` *(optional, boolean)*: true: only issues with a due date; false: only issues without one.
 - **Returns** (`structuredContent`, also serialized as the text content):
   - `offset` *(optional, integer)*: Offset of the first item of this page.
   - `limit` *(optional, integer)*: Requested page size.
@@ -157,6 +161,9 @@ List issues in compact form (no description/history) with filters (projectKey, s
     - `url` *(optional, string)*: Absolute web link of the issue — use it as-is, never build issue links yourself.
     - `is_archived` *(optional, boolean)*
     - `version` *(optional, integer)*
+    - `due_date` *(optional, string)*: YYYY-MM-DD
+    - `scheduled_start` *(optional, string)*
+    - `parent` *(optional, object)*: { identifier, title } of the parent issue (subtasks only).
     - `created_at` *(optional, string)*
     - `updated_at` *(optional, string)*
     - `tags` *(optional, array of object)*
@@ -193,6 +200,9 @@ Search issues across title and description by keyword/phrase (e.g. tinh luyện,
     - `url` *(optional, string)*: Absolute web link of the issue — use it as-is, never build issue links yourself.
     - `is_archived` *(optional, boolean)*
     - `version` *(optional, integer)*
+    - `due_date` *(optional, string)*: YYYY-MM-DD
+    - `scheduled_start` *(optional, string)*
+    - `parent` *(optional, object)*: { identifier, title } of the parent issue (subtasks only).
     - `created_at` *(optional, string)*
     - `updated_at` *(optional, string)*
     - `tags` *(optional, array of object)*
@@ -204,12 +214,12 @@ Search issues across title and description by keyword/phrase (e.g. tinh luyện,
 
 *read-only, idempotent*
 
-Read multiple issues in a single batch call (up to 200 issues) with status, assignee, tags, and participants via REST API. Highly recommended over sequential get_issue_context calls. Results follow the order of `identifiers` (unknown ones are skipped); if the result is truncated for size, call again with the same identifiers and cursor=nextCursor.
+Read multiple issues in a single batch call (up to 200 issues) with status, assignee, tags, participants, due_date, scheduled_start/end, parent and version via REST API. Highly recommended over sequential get_issue_context calls. Results follow the order of `identifiers` (unknown ones are skipped); if the result is truncated for size, call again with the same identifiers and cursor=nextCursor.
 
 - **Parameters**:
   - `cursor` *(optional, string)*: Opaque pagination cursor: pass the nextCursor from the previous call (with the same other arguments) to get the next page. Omit for the first page.
   - `identifiers` *(required, array of string, min 1 items, max 200 items)*: List of issue identifiers to retrieve (e.g. ['AIPM-1', 'AIPM-2']).
-  - `fields` *(optional, array of string)*: Optional fields to include (e.g. ['description', 'tags', 'status', 'assignee']).
+  - `fields` *(optional, array of string)*: Optional. Only 'description' changes the result: it is included when fields is omitted or lists it. Any other name must be a returned field; unknown names are rejected.
 - **Returns** (`structuredContent`, also serialized as the text content):
   - `count` *(required, integer)*: Number of items in this page.
   - `issues` *(required, array of object)*
@@ -225,6 +235,11 @@ Read multiple issues in a single batch call (up to 200 issues) with status, assi
     - `tags` *(optional, array of object)*
     - `participants` *(optional, array of object)*
     - `version` *(optional, integer)*
+    - `due_date` *(optional, string)*: YYYY-MM-DD
+    - `due_at` *(optional, string)*: Due instant, only when a time of day was set.
+    - `scheduled_start` *(optional, string)*
+    - `scheduled_end` *(optional, string)*
+    - `parent` *(optional, object)*: { identifier, title } of the parent issue (subtasks only).
   - `nextCursor` *(optional, string)*: Present when more results exist: pass it as `cursor` to get the next page.
   - `truncated` *(optional, boolean)*: True when the page was cut to stay under the result size limit.
   - `note` *(optional, string)*: Explains a truncation.
@@ -357,7 +372,7 @@ Get a wiki page by project key and slug via REST API.
 
 *read-only, idempotent*
 
-Get a consolidated daily report for a project (totals, priority/assignee breakdown, today's activity, velocity, stale tasks, alerts, my board, by_tag) via REST API. Refreshes today's snapshot if stale.
+Get a consolidated daily report for a project (totals, priority/assignee breakdown, today's activity, velocity, stale tasks, alerts, my board, by_tag) via REST API. Each alert (OVERDUE, STALE_WIP, REVIEW_BOTTLENECK) lists its tasks in `issues` (identifier, title, status, due_date, days_overdue, hours_since_update; at most 100, `count` is the full number). Refreshes today's snapshot if stale.
 
 - **Parameters**:
   - `projectKey` *(required, string)*: Project key prefix (e.g. 'AIPM').
@@ -774,7 +789,7 @@ Upload a file attachment to a wiki page using base64 encoded data. Allowed (dete
   - `base64Data` *(required, string)*: Base64 encoded file content (can include data URL prefix or raw base64)
   - `contentType` *(optional, string)*: Ignored: the type is detected from the file content
 
-## Destructive write tools (8)
+## Destructive write tools (9)
 
 ### `update_issue` — Update issue
 
@@ -800,6 +815,27 @@ Update fields of an issue (priority, title, description, status, assignee, tags,
   - `cost` *(optional, number)*: Optional execution cost in USD (e.g. 0.0002).
   - `participants` *(optional, array of string | object)*: Replace the issue's participant set. Items are user names/emails/UUIDs or { user, userId, role } (roles: ASSIGNEE, REVIEWER, NEXT_REVIEWER, OBSERVER). The assignee is kept as ASSIGNEE. Only a project LEAD or workspace OWNER/ADMIN may add, change or remove REVIEWER / NEXT_REVIEWER (403 otherwise).
   - `participantIds` *(optional, array of string)*: List of user UUIDs to set as the issue's participants (default role OBSERVER).
+
+### `update_issues` — Update issues (batch)
+
+*write, destructive, idempotent*
+
+Update up to 50 issues in one call (one API request): per item identifier, optional expectedVersion, and any of title, description, priority, status/statusId, parentId, dueDate, scheduledStart, scheduledEnd (null clears a date or the parent). Unknown fields are rejected. Returns per-item status ok | conflict (version mismatch) | error | skipped, with the issue's due_date / scheduled_start / version after the write (a cleared date is absent). atomic=true checks every identifier and expectedVersion first and, if a write still fails, undoes the earlier ones (status rolled_back, or rollback_failed — then `applied` counts the writes left in place; side effects such as notifications are not undone).
+
+- **Parameters**:
+  - `atomic` *(optional, boolean, default `false`)*: true: all or nothing (see description). Default false: best-effort, per-item results.
+  - `items` *(required, array of object, min 1 items, max 50 items)*
+    - `identifier` *(required, string)*: Issue identifier (e.g. 'AIPM-46').
+    - `expectedVersion` *(optional, number)*: Optional expected current version (conflict when it changed).
+    - `title` *(optional, string)*
+    - `description` *(optional, string)*
+    - `priority` *(optional, string, one of `"LOW"`, `"MEDIUM"`, `"HIGH"`, `"URGENT"`)*
+    - `status` *(optional, string)*: Status name (e.g. 'In Progress').
+    - `statusId` *(optional, string)*: Status UUID; wins over status.
+    - `parentId` *(optional, string | null)*: Parent issue UUID or identifier; null removes the parent.
+    - `dueDate` *(optional, string | null)*: YYYY-MM-DD or ISO datetime with offset/Z; null clears.
+    - `scheduledStart` *(optional, string | null)*: YYYY-MM-DD or ISO datetime; null clears.
+    - `scheduledEnd` *(optional, string | null)*: YYYY-MM-DD or ISO datetime; null clears.
 
 ### `archive_issue` — Archive issue
 

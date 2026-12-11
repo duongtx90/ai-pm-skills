@@ -4,6 +4,8 @@
 >
 > **Since v2.13.0:** every issue object returned by the tools has `url` — the absolute web link of the issue in its own workspace (`<web>/w/<workspace>/p/<KEY>/i/<ID>`). Link issues with it as-is; never build issue URLs yourself.
 >
+> **Since v2.16.0:** `list_issues` and `get_issues_batch` return `due_date`, `scheduled_start` and `parent`; `list_issues` filters `dueBefore` / `dueAfter` / `overdue` / `hasDueDate`; `update_issues` edits up to 50 issues per call; daily-report alerts list their tasks; a rate-limited tool error carries `retryAfterSeconds` (seconds to wait).
+>
 > **Since v2.10.0:** list tools (`list_*`, `search_*`, `get_issues_batch`) return `structuredContent` and page with an opaque `cursor` → pass back `nextCursor` (same other arguments) until it is absent; `list_issues` still accepts `offset`. Every result stays under 150,000 characters (`truncated: true` + `note` when a page was cut). `search_issues` with a blank `query` is an error.
 
 
@@ -20,13 +22,14 @@ Consolidated daily project report reading directly from pre-computed backend sna
   - `sections` *(optional, array of strings)*: Subset of sections to return. Options: `["totals", "by_priority", "by_assignee", "today", "velocity", "stale_tasks", "alerts", "my_board", "by_tag"]` (default: all sections).
     - `totals`: `{ total_issues, done, in_review, todo, in_progress, backlog, rejected, archived }`
     - `by_tag`: Feature progress breakdown returning `{ [tag]: { total, by_status: { Done, Todo, In Progress, Code Review, Backlog, Rejected }, done_pct } }`.
+    - `alerts`: `OVERDUE` / `STALE_WIP` / `REVIEW_BOTTLENECK`, each with `count` and `issues: [{ identifier, title, status, due_date, days_overdue, hours_since_update }]` (max 100).
 
 ### `get_issues_batch`
 Bulk issue reader (AIPM-71) fetching up to 200 issues in a single request. Returns issue status, assignees, tags, and participants in 1 round-trip. Eliminates iterative N+1 loops and avoids HTTP 429 rate limits.
 - **Parameters**:
   - `identifiers` *(required, array of strings)*: Array of issue identifiers (e.g. `["AIPM-69", "AIPM-70"]`, max 200)
-  - `fields` *(optional, array of strings)*: Subset of fields to retrieve (e.g. `["description", "tags"]`). If omitted, returns all standard fields.
-- **Returns**: `{ count: number, issues: Array<{ id, identifier, number, title, description?, priority, status, assignee, project_key, tags, participants, url, is_archived, version, created_at, updated_at }> }`
+  - `fields` *(optional, array of strings)*: Only `description` changes the result (left out unless listed or `fields` is omitted). Other names must be returned fields; an unknown name is a 400 listing the allowed ones.
+- **Returns**: `{ count: number, issues: Array<{ id, identifier, number, title, description?, priority, status, assignee, project_key, tags, participants, url, is_archived, version, due_date, due_at, scheduled_start, scheduled_end, parent: { identifier, title }, created_at, updated_at }> }` (null fields omitted)
 
 ### `list_project_tags`
 Lists all tags associated with a project along with the total issue count for each tag (AIPM-73). Used for feature discovery and progress overview without scanning all issues.
@@ -36,7 +39,7 @@ Lists all tags associated with a project along with the total issue count for ea
 
 ### `list_issues`
 Returns a compact, token-efficient issue list (~200 bytes per issue, omitting descriptions and histories) with multi-criteria filtering and pagination.
-- **Each item**: `{ identifier, title, priority, status, assignee, project_key, url, is_archived, version, created_at, updated_at, tags? }` — `url` is the issue's absolute web link.
+- **Each item**: `{ identifier, title, priority, status, assignee, project_key, url, is_archived, version, due_date, scheduled_start, parent: { identifier, title }, created_at, updated_at, tags? }` — `url` is the issue's absolute web link.
 - **Parameters**:
   - `projectKey` *(required, string)*: Target project key prefix (e.g. `'AIPM'`)
   - `query` *(optional, string)*: Keyword or phrase to search across issue titles and descriptions
@@ -49,6 +52,10 @@ Returns a compact, token-efficient issue list (~200 bytes per issue, omitting de
   - `limit` *(optional, number)*: Max issues to return (default: 20, max: 100)
   - `offset` *(optional, number)*: Pagination offset (default: 0)
   - `includeArchived` *(optional, boolean)*: Include soft-deleted/archived issues (default: false)
+  - `dueBefore` / `dueAfter` *(optional, YYYY-MM-DD)*: due date before / after the day (exclusive)
+  - `overdue` *(optional, boolean)*: due before today (Asia/Ho_Chi_Minh) and not Done / Canceled / Rejected
+  - `hasDueDate` *(optional, boolean)*: only issues with (`true`) or without (`false`) a due date
+- **Example**: all unfinished overdue tasks of a project, with parent and version, in one call: `list_issues({ projectKey: "XBS2", overdue: true, limit: 100 })`.
 
 ### `search_issues`
 Searches issues across title and description by keyword or phrase (e.g. `'tinh luyện'`, `'character sheet'`). Returns matching issues with status, priority, and assignee.
@@ -144,6 +151,11 @@ Transitions task status and optionally records execution cost.
   - `statusId` *(optional, string)*: status UUID from `list_project_statuses`; used instead of `status`. One of the two is required.
   - `expectedVersion` *(optional, number)*: OCC check
   - `cost` *(optional, number)*: Execution cost in USD (e.g. `0.0002`) to persist upon task completion
+
+### `update_issues`
+Edit up to 50 issues in ONE call (one API request, so no 429 loops) — e.g. reschedule a project: `list_issues`/`get_issues_batch` to read, then `update_issues`.
+- **Parameters**: `items` *(required)*: `[{ identifier, expectedVersion?, title?, description?, priority?, status? | statusId?, parentId?, dueDate?, scheduledStart?, scheduledEnd? }]` (`null` clears a date or the parent; other fields are rejected); `atomic` *(optional, default false)*: check every identifier/version first, and undo earlier writes if a later one fails.
+- **Returns**: `{ ok, atomic, applied, results: [{ identifier, status: "ok" | "conflict" | "error" | "skipped" | "rolled_back" | "rollback_failed", issue?: { version, due_date, scheduled_start, ... }, error? }] }`
 
 ### `assign_issue`
 Assigns an issue to a user by name or email.
